@@ -697,9 +697,21 @@
         let provider, signer, contract, account, view = 'created', events = [], joinedIds = []; const $ = s => document.querySelector(s), short = a => a ? a.slice(0, 6) + '…' + a.slice(-4) : '', fmt = n => new Date(Number(n) * 1000).toLocaleString('zh-TW', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }), toast = m => { const n = $('#notice'); n.textContent = m; n.classList.add('show'); setTimeout(() => n.classList.remove('show'), 3200) };
         const CONTRACT_ADDRESS = '0x237B9d0F1EFF49EdABF2eBF017a93De2204CD512';
         const EXPECTED_CHAIN_ID = 11155111n; // Sepolia
-        let qrTimer;
-        $('#connect').onclick = async () => { if (!window.ethereum) return toast('請安裝 MetaMask 或相容的錢包'); try { provider = new ethers.BrowserProvider(window.ethereum); signer = undefined; contract = undefined; account = undefined; await provider.send('eth_requestAccounts', []); const network = await provider.getNetwork(); if (network.chainId !== EXPECTED_CHAIN_ID) { $('#network').textContent = '請切換至 Sepolia'; return toast('目前合約部署在 Sepolia，請先將錢包切換到 Sepolia') } if (await provider.getCode(CONTRACT_ADDRESS) === '0x') { $('#network').textContent = '找不到合約'; return toast('這個 Sepolia 地址沒有合約程式碼，請確認部署地址') } signer = await provider.getSigner(); account = await signer.getAddress(); $('#connect').textContent = short(account); $('#network').textContent = 'Sepolia 已連線'; contract = new ethers.Contract(CONTRACT_ADDRESS, ABI, signer); await load(); handleDeepLink() } catch (e) { toast(e.shortMessage || e.message) } };
-        if (window.ethereum?.on) { window.ethereum.on('chainChanged', () => location.reload()); window.ethereum.on('accountsChanged', () => location.reload()) }
+        let qrTimer, metaMaskConnectClient;
+        async function getWalletProvider() {
+            if (window.ethereum) {
+                await window.ethereum.request({ method: 'eth_requestAccounts' });
+                return window.ethereum;
+            }
+            const { createEVMClient } = await import('https://esm.sh/@metamask/connect-evm@2.1.1?bundle');
+            metaMaskConnectClient = metaMaskConnectClient || await createEVMClient({
+                dapp: { name: 'Gather｜鏈上活動', url: location.origin },
+                api: { supportedNetworks: { '0x1': 'https://ethereum-rpc.publicnode.com', '0xaa36a7': 'https://ethereum-sepolia-rpc.publicnode.com' } }
+            });
+            await metaMaskConnectClient.connect({ chainIds: ['0xaa36a7'] });
+            return metaMaskConnectClient.getProvider();
+        }
+        $('#connect').onclick = async () => { try { provider = undefined; signer = undefined; contract = undefined; account = undefined; const walletProvider = await getWalletProvider(); provider = new ethers.BrowserProvider(walletProvider, 'any'); if (walletProvider?.on) { walletProvider.on('chainChanged', () => location.reload()); walletProvider.on('accountsChanged', () => location.reload()) } const network = await provider.getNetwork(); if (network.chainId !== EXPECTED_CHAIN_ID) { $('#network').textContent = '請切換至 Sepolia'; return toast('目前合約部署在 Sepolia，請先將錢包切換到 Sepolia') } if (await provider.getCode(CONTRACT_ADDRESS) === '0x') { $('#network').textContent = '找不到合約'; return toast('這個 Sepolia 地址沒有合約程式碼，請確認部署地址') } signer = await provider.getSigner(); account = await signer.getAddress(); $('#connect').textContent = short(account); $('#network').textContent = 'Sepolia 已連線'; contract = new ethers.Contract(CONTRACT_ADDRESS, ABI, signer); await load(); handleDeepLink() } catch (e) { toast(e.shortMessage || e.message || '錢包連線失敗') } };
         $('#refresh').onclick = load; $('#newEvent').onclick = () => { if (!signer) return toast('請先連接錢包'); openCreate() }; document.querySelectorAll('.tab').forEach(b => b.onclick = () => { document.querySelectorAll('.tab').forEach(x => x.classList.toggle('active', x === b)); view = b.dataset.view; render() }); $('#close').onclick = closeModal; $('#modalback').onclick = e => { if (e.target === $('#modalback')) closeModal() };
         async function load() { if (!contract) { render(); return } try { const ids = await contract.getActiveEvents(); events = await Promise.all(ids.map(async id => { const e = await contract['getEvent(uint256)'](id); return normalize(e) })); events.sort((a, b) => b.id - a.id); joinedIds = account ? Array.from(await contract.getMyJoinedEvents(), x => Number(x)) : []; render() } catch (e) { toast('讀取合約失敗：' + (e.shortMessage || e.message).slice(0, 120)) } }
         function normalize(e) { return { id: Number(e.id), organizer: e.organizer, title: e.title, description: e.description, deadline: Number(e.registrationDeadline), ended: e.ended, deleted: e.deleted, attendees: Number(e.attendeeCount), checked: Number(e.checkinCount) } }
